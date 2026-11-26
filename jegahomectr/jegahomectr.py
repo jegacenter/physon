@@ -66,10 +66,8 @@ def run_automation(spreadsheet_url, sheet_name='시트1'):
             )
             page.goto(edit_url)
 
-            # =========================================================================
-            # [수정된 부분] 최신 Locator API (get_by_role) 및 iframe 내부 탐색 로직
-            # =========================================================================
-            target_scope = page  # 기본 탐색 영역은 메인 page
+            # 최신 Locator API (get_by_role) 및 iframe 내부 탐색 로직
+            target_scope = page
             page_tab = page.get_by_role('tab', name='페이지')
 
             # 1. 메인 페이지에서 먼저 확인 (최대 5초 대기)
@@ -91,7 +89,7 @@ def run_automation(spreadsheet_url, sheet_name='시트1'):
                     except Exception:
                         continue
 
-                # iframe에서도 못 찾았다면 최종적으로 최대 55초 더 대기 (에러 발생 시 스크린샷 저장)
+                # iframe에서도 못 찾았다면 최종적으로 최대 55초 더 대기
                 if not found_in_frame:
                     try:
                         page_tab.wait_for(state='visible', timeout=55000)
@@ -103,7 +101,7 @@ def run_automation(spreadsheet_url, sheet_name='시트1'):
                         )
                         raise e
 
-            # [동작 A] '페이지' 탭 클릭 -> 새 페이지 생성 (target_scope 기준으로 실행)
+            # [동작 A] '페이지' 탭 클릭 -> 새 페이지 생성
             page_tab.click()
             page.wait_for_timeout(500)
 
@@ -114,45 +112,94 @@ def run_automation(spreadsheet_url, sheet_name='시트1'):
 
             page.keyboard.type(page_title)
             page.keyboard.press('Enter')
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(2000)
 
-            # [동작 B] 본문에 텍스트 상자 추가 후 3~4개 파일 링크 순차 삽입
+            # [동작 B] 본문에 텍스트 상자 추가 후 파일 링크 순차 삽입
             target_scope.get_by_role('tab', name='삽입').click()
             page.wait_for_timeout(500)
             target_scope.get_by_label('텍스트 상자').click()
             page.wait_for_timeout(800)
-            # =========================================================================
 
             for f_name, f_url in files_to_link:
-                # 파일 이름 입력
-                page.keyboard.type(f_name)
-                # 방금 입력한 한 줄만 선택 (Shift + Home)
+                # 1. 파일 이름 입력
+                page.keyboard.type(f_name, delay=30)
+                page.wait_for_timeout(300)
+
+                # 2. 한글 IME 조합 완료 후 한 줄 전체 선택
+                page.keyboard.press('ArrowRight')
                 page.keyboard.press('Shift+Home')
-                # 링크 삽입 단축키 (Ctrl + K)
-                page.keyboard.press('Control+K')
+                page.wait_for_timeout(500)
+
+                # 3. 화면에 실제로 보이는 '링크' 버튼 찾기 (가려진 요소 제외)
+                link_btns = target_scope.locator(
+                    '[aria-label="링크"]:visible, [aria-label="링크 삽입"]:visible, [data-tooltip*="링크"]:visible'
+                )
+                # 플로팅 툴바의 마지막(가장 최근 활성화된) 링크 버튼 클릭
+                link_btn = link_btns.last
+                link_btn.wait_for(state='visible', timeout=5000)
+                link_btn.click()
+
+                # 링크 입력창이 뜰 때까지 대기
+                page.wait_for_timeout(800)
+
+                # 4. URL 입력 및 '적용' 버튼 클릭 (모달 레이어 깔끔히 닫기)
+                page.keyboard.type(f_url, delay=10)
                 page.wait_for_timeout(400)
 
-                page.keyboard.type(f_url)
-                page.keyboard.press('Enter')
-                page.wait_for_timeout(400)
+                apply_btn = target_scope.locator('button:has-text("적용"):visible')
+                if apply_btn.count() > 0:
+                    apply_btn.last.click()
+                else:
+                    page.keyboard.press('Enter')
 
-                # 줄 끝으로 이동 후 엔터 쳐서 다음 파일 입력 준비
+                # 모달 레이어(llhEMd)가 완전히 사라질 때까지 충분히 대기
+                page.wait_for_timeout(1000)
+
+                # 5. 선택 해제 후 다음 줄로 이동
+                #page.keyboard.press('ArrowRight')
+                #page.keyboard.press('End')
+                #page.keyboard.press('Enter')
+                #page.wait_for_timeout(400)
+
+                # 5. 링크 툴팁을 닫고 본문 텍스트 상자로 커서 복귀 후 줄바꿈
+                page.keyboard.press('Escape')  # 열려 있는 링크 수정 팝업 닫기
+                page.wait_for_timeout(200)
+
+                # 현재 편집 중인 텍스트 상자(contenteditable) 내부를 클릭해 커서 포커스 확보
+                editor = target_scope.locator('[contenteditable="true"]:visible').last
+                editor.click()
+                page.wait_for_timeout(200)
+
                 page.keyboard.press('End')
                 page.keyboard.press('Enter')
+                page.wait_for_timeout(400)
 
-            # [동작 C] 게시 버튼 클릭
-            target_scope.get_by_role('button', name='게시').first.click()
-            page.wait_for_timeout(1500)
+                # [동작 C] 게시 버튼 클릭 (편집 포커스 해제 후 role="button" 탐색)
+            page.keyboard.press('Escape')
+            page.wait_for_timeout(2000)
 
-            confirm_btns = target_scope.locator('div[role="dialog"]').get_by_role(
-                'button', name='게시'
-            )
-            if confirm_btns.count() > 0:
-                confirm_btns.first.click()
-                page.wait_for_timeout(2000)
+            # 구글 사이트의 버튼은 <div role="button"> 구조이므로 get_by_role 사용
+            publish_btn = target_scope.get_by_role('button', name='게시', exact=True).first
+            publish_btn.wait_for(state='visible', timeout=15000)
 
-            # 시트의 '작업상태' 열(예: 10번째 열인 J열)에 '완료' 기록
-            # 실제 시트 열 위치에 맞게 숫자(10) 조정 필요
+            # 비활성화(aria-disabled="true") 상태가 풀릴 때까지 최대 15초 대기
+            target_scope.locator(
+                '[role="button"][aria-label="게시"]:not([aria-disabled="true"]), [role="button"]:has-text("게시"):not([aria-disabled="true"])'
+            ).first.wait_for(state='visible', timeout=15000)
+
+            publish_btn.click()
+            page.wait_for_timeout(2000)
+
+            # 게시 확인 팝업창 내부의 '게시' 버튼 처리
+            dialog = target_scope.locator('div[role="dialog"]:visible')
+            if dialog.count() > 0:
+                confirm_btn = dialog.get_by_role('button', name='게시', exact=True)
+                if confirm_btn.count() > 0:
+                    confirm_btn.first.wait_for(state='visible', timeout=10000)
+                    confirm_btn.first.click()
+                    page.wait_for_timeout(2500)
+
+            # 시트의 '작업상태' 열(10번째 열인 J열)에 '완료' 기록
             worksheet.update_cell(row_idx, 10, '완료')
             print(f' -> 완료 처리됨 ({len(files_to_link)}개 링크 삽입)')
 
@@ -160,6 +207,5 @@ def run_automation(spreadsheet_url, sheet_name='시트1'):
 
 
 if __name__ == '__main__':
-    # 60개 URL이 정리된 구글 스프레드시트 주소 입력
     SHEET_URL = 'https://docs.google.com/spreadsheets/d/1QMmlggaUxIY8EE-aqqgMwCuvnPHZuP-Q14VltHtGVAQ/edit?gid=262350400#gid=262350400'
     run_automation(SHEET_URL, sheet_name='시트1')
